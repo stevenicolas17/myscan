@@ -40,12 +40,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.myscan.domain.model.ScannedItem
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -58,7 +56,6 @@ fun ScanScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Estado del permiso usando la API estándar de Android
     val hasCameraPermission = remember {
         ContextCompat.checkSelfPermission(
             context,
@@ -68,7 +65,6 @@ fun ScanScreen(
 
     var permissionRequested by remember { mutableStateOf(false) }
 
-    // Solicitar permiso si no está concedido
     LaunchedEffect(Unit) {
         if (!hasCameraPermission && !permissionRequested) {
             permissionRequested = true
@@ -83,7 +79,6 @@ fun ScanScreen(
         }
     }
 
-    // Verificar permiso nuevamente cuando cambia
     val permissionGranted by derivedStateOf {
         ContextCompat.checkSelfPermission(
             context,
@@ -122,9 +117,6 @@ fun ScanScreen(
 
     val cameraExecutor: ExecutorService = remember { Executors.newSingleThreadExecutor() }
 
-    var lastScannedContent by remember { mutableStateOf("") }
-    var isProcessing by remember { mutableStateOf(false) }
-
     fun startCamera() {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
 
@@ -140,36 +132,22 @@ fun ScanScreen(
                         previewView = view,
                         cameraExecutor = cameraExecutor,
                         onBarcodeDetected = { barcode ->
+                            val content = barcode.rawValue ?: barcode.displayValue ?: ""
 
-                            val content =
-                                barcode.rawValue ?: barcode.displayValue ?: ""
+                            viewModel.processScannedBarcode(
+                                content = content,
+                                format = barcode.format.toString()
+                            ) { saved ->
+                                Toast.makeText(
+                                    context,
+                                    if (saved) "Guardado: $content"
+                                    else "Código ya existente",
+                                    Toast.LENGTH_SHORT
+                                ).show()
 
-                            if (content.isNotEmpty() &&
-                                content != lastScannedContent &&
-                                !isProcessing
-                            ) {
-                                isProcessing = true
-                                lastScannedContent = content
-
-                                viewModel.viewModelScope.launch {
-                                    val saved = viewModel.saveAndNotify(
-                                        ScannedItem(
-                                            content = content,
-                                            format = barcode.format.toString()
-                                        )
-                                    )
-
-                                    Toast.makeText(
-                                        context,
-                                        if (saved) "Guardado: $content"
-                                        else "Código ya existente",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-
-                                    delay(600)
+                                if (saved) {
                                     cameraProvider?.unbindAll()
                                     onCancel()
-                                    isProcessing = false
                                 }
                             }
                         }
@@ -209,6 +187,7 @@ fun ScanScreen(
         IconButton(
             onClick = {
                 cameraProvider?.unbindAll()
+                viewModel.clearState()
                 onCancel()
             },
             modifier = Modifier
@@ -238,6 +217,7 @@ fun ScanScreen(
         onDispose {
             cameraExecutor.shutdown()
             cameraProvider?.unbindAll()
+            viewModel.clearState()
         }
     }
 }
@@ -252,7 +232,7 @@ private fun setupCamera(
 ): Camera {
 
     val preview = Preview.Builder()
-        .setTargetResolution(android.util.Size(640, 480))
+        .setTargetResolution(android.util.Size(1920, 1080))
         .build()
         .also {
             it.setSurfaceProvider(previewView.surfaceProvider)
@@ -260,7 +240,7 @@ private fun setupCamera(
 
     val imageAnalysis = ImageAnalysis.Builder()
         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-        .setTargetResolution(android.util.Size(320, 240))
+        .setTargetResolution(android.util.Size(1920, 1080))
         .build()
 
     val barcodeScanner = BarcodeScanning.getClient()
@@ -297,29 +277,10 @@ private fun setupCamera(
 
     cameraProvider.unbindAll()
 
-    return try {
-        cameraProvider.bindToLifecycle(
-            lifecycleOwner,
-            cameraSelector,
-            preview,
-            imageAnalysis
-        )
-    } catch (e: Exception) {
-        e.printStackTrace()
-        // Fallback: Solo con Preview
-        try {
-            cameraProvider.bindToLifecycle(
-                lifecycleOwner,
-                cameraSelector,
-                preview
-            )
-        } catch (e2: Exception) {
-            // Fallback: Solo con ImageAnalysis
-            cameraProvider.bindToLifecycle(
-                lifecycleOwner,
-                cameraSelector,
-                imageAnalysis
-            )
-        }
-    }
+    return cameraProvider.bindToLifecycle(
+        lifecycleOwner,
+        cameraSelector,
+        preview,
+        imageAnalysis
+    )
 }
