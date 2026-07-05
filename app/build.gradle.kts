@@ -88,9 +88,6 @@ dependencies {
     kapt("com.google.dagger:hilt-compiler:2.51.1")
     implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
 
-    // Accompanist Permissions
-    implementation("com.google.accompanist:accompanist-permissions:0.35.0-alpha")
-
     // Testing
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
